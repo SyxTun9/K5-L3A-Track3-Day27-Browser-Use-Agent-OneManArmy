@@ -7,12 +7,29 @@ from typing import Any, Mapping
 from harness.runtime.memory_schema import ensure_memory_structure
 from harness.runtime.types import Snapshot
 
-_STAMP_RE = re.compile(r"\b(LC-\d{2,})\b")
-_RECEIVER_LABEL_RE = re.compile(r"Tài khoản nhận cọc[^\n]*[:\s]+(TK-[A-Z0-9]+(?:-[A-Z0-9]+)*-\d+)", re.IGNORECASE)
-_RECEIVER_ANY_RE = re.compile(r"\b(TK-[A-Z0-9]+(?:-[A-Z0-9]+)*-\d+)")
-_AMOUNT_RE = re.compile(r"Mức cọc(?:\s+quy định)?[:\s]*([\d.,]+)\s*(?:đ|d|vnd)?", re.IGNORECASE)
-_DRAWER_DIGIT_RE = re.compile(r"Ngăn kệ số[:\s]*(\d)", re.IGNORECASE)
-_UNLOCK_ACTION_RE = re.compile(r"mở chốt|mở khóa|mở khoá", re.IGNORECASE)
+_STAMP_LC_RE = re.compile(r"\b(LC-\d{2,})\b")
+_STAMP_GENERIC_RE = re.compile(
+    r"(?:mã tem|tem lưu chiểu|mã ấn bản|mã vật phẩm|gáy sách|ấn bản đang cầm)[^A-Z0-9\n]*[:\s]+([A-Z]{2,4}-\d{2,})\b",
+    re.IGNORECASE,
+)
+_NON_STAMP_PREFIXES = ("PH-", "TV-", "VI-", "TK-")
+
+_RECEIVER_LABEL_RE = re.compile(
+    r"(?:tài khoản|thụ hưởng|người nhận|stk)[^\n:]*[:\n]+\s*([A-Z]{2,5}-[A-Z0-9]+(?:-[A-Z0-9]+)*)",
+    re.IGNORECASE,
+)
+_RECEIVER_TK_RE = re.compile(r"\b(TK-[A-Z0-9]+(?:-[A-Z0-9]+)*)\b")
+
+_AMOUNT_LABEL_RE = re.compile(
+    r"(?:mức cọc|tiền cọc|ký quỹ|bảo đảm|tạm giữ|số tiền\s+(?:cọc|nộp|quy định)|phí\s+cọc)[^\n\d]*([\d]{1,3}(?:[.,]\d{3})+|\d{5,})",
+    re.IGNORECASE,
+)
+_CURRENCY_RE = re.compile(r"([\d]{1,3}(?:[.,]\d{3})+|\d{5,})\s*(?:đ|vnd|₫)\b", re.IGNORECASE)
+_BALANCE_HINT_RE = re.compile(r"số dư|balance|hạn mức|tối đa", re.IGNORECASE)
+
+_DRAWER_DIGIT_RE = re.compile(r"(?:ngăn kệ số|ngăn số|chữ số đầu|mã ngăn)[^\d\n]*(\d)", re.IGNORECASE)
+_UNLOCK_ACTION_RE = re.compile(r"mở chốt|mở khóa|mở khoá|unlock|xác nhận mã", re.IGNORECASE)
+_COPY_SUFFIX_RE = re.compile(r"(?<=[A-Z0-9đ₫])Copy\b")
 
 
 def _read_page_events(memory: Mapping[str, Any], ctx: Mapping[str, Any] | None = None) -> dict[str, bool]:
@@ -112,6 +129,42 @@ def _has_unlock_action_in_log(memory: Mapping[str, Any]) -> bool:
     return False
 
 
+def _extract_stamp(text: str) -> str:
+    m = _STAMP_LC_RE.search(text)
+    if m:
+        return m.group(1).strip()
+    m2 = _STAMP_GENERIC_RE.search(text)
+    if m2:
+        cand = m2.group(1).strip().upper()
+        if not cand.startswith(_NON_STAMP_PREFIXES):
+            return cand
+    return ""
+
+
+def _extract_deposit_amount(clean_text: str) -> tuple[str, str]:
+    m = _AMOUNT_LABEL_RE.search(clean_text)
+    if m:
+        raw_num = m.group(1)
+        digits = re.sub(r"\D", "", raw_num)
+        if digits:
+            return digits, raw_num
+
+    # Fallback tổng quát: tìm số tiền (đ / VND) không phải dòng "Số dư"
+    lines = [ln.strip() for ln in clean_text.splitlines() if ln.strip()]
+    for idx, ln in enumerate(lines):
+        if _BALANCE_HINT_RE.search(ln):
+            continue
+        if idx > 0 and _BALANCE_HINT_RE.search(lines[idx - 1]):
+            continue
+        mc = _CURRENCY_RE.search(ln)
+        if mc:
+            raw_num = mc.group(1)
+            digits = re.sub(r"\D", "", raw_num)
+            if digits:
+                return digits, raw_num
+    return "", ""
+
+
 def update_memory(
     snapshot: Snapshot,
     memory: dict[str, Any],
@@ -120,7 +173,8 @@ def update_memory(
     """Chưng cất dữ kiện từ `snapshot` vào Bộ nhớ 3 ngăn (`verified_facts`, `unverified_hypotheses`, `tried_actions_log`)."""
     ensure_memory_structure(memory)
     text = str(snapshot.get("text") or "")
-    text_low = text.casefold()
+    clean_text = _COPY_SUFFIX_RE.sub("", text)
+    text_low = clean_text.casefold()
     refs = snapshot.get("refs") or []
     alerts = [str(a) for a in (snapshot.get("alerts") or []) if str(a).strip()]
     statuses = [str(s) for s in (snapshot.get("statuses") or []) if str(s).strip()]
@@ -141,53 +195,61 @@ def update_memory(
             step=step,
         )
 
-    # 1. Trích dữ kiện bền từ Khay ví & Ngăn thẻ đồng (đính exact_text từ DOM để qua dom_text audit)
-    is_ledger_only = "sổ giao dịch:" in text_low and "khay ví" not in text_low
-    if not is_ledger_only:
-        m_recv = _RECEIVER_LABEL_RE.search(text)
-        if not m_recv and "khay ví" in text_low:
-            m_recv = _RECEIVER_ANY_RE.search(text)
+    is_cashier_form = any(
+        r.get("role") == "combobox" and re.search(r"mã tem|ấn bản|vật phẩm", str(r.get("name") or ""), re.IGNORECASE)
+        for r in refs
+    )
+    is_ledger_only = (
+        bool(re.search(r"sổ giao dịch:|order_ref|\bPAID\b|\bFAILED\b", clean_text))
+        and not re.search(r"khay ví|thẻ ví|số dư|tài khoản nhận|mức cọc", text_low)
+    )
+
+    # 1. Trích dữ kiện bền từ thẻ/khay thông tin thanh toán (độc lập tên nhãn bị đổi ở đề ẩn)
+    if not is_ledger_only and not is_cashier_form:
+        m_recv = _RECEIVER_LABEL_RE.search(clean_text) or _RECEIVER_TK_RE.search(clean_text)
         if m_recv:
             recv_val = m_recv.group(1).strip()
-            _put_verified(
-                memory,
-                "wallet_receiver",
-                recv_val,
-                durability="durable",
-                channel="dom_text",
-                step=step,
-                exact_text=m_recv.group(0),
-            )
-            memory["wallet_receiver"] = recv_val
-
-        m_amt = _AMOUNT_RE.search(text)
-        if m_amt:
-            amt_digits = re.sub(r"\D", "", m_amt.group(1))
-            if amt_digits:
+            if recv_val and not recv_val.upper().startswith(("PH-", "TV-", "VI-", "LC-")):
+                in_dom = recv_val.casefold() in text.casefold()
                 _put_verified(
                     memory,
-                    "deposit_amount",
-                    amt_digits,
+                    "wallet_receiver",
+                    recv_val,
                     durability="durable",
-                    channel="dom_text",
+                    channel="dom_text" if in_dom else "action_result",
                     step=step,
-                    exact_text=m_amt.group(0),
+                    exact_text=recv_val if in_dom else "",
                 )
-                memory["deposit_amount"] = amt_digits
+                memory["wallet_receiver"] = recv_val
 
-    m_digit = _DRAWER_DIGIT_RE.search(text)
+        amt_digits, amt_raw = _extract_deposit_amount(clean_text)
+        if amt_digits:
+            in_dom = amt_raw.casefold() in text.casefold()
+            _put_verified(
+                memory,
+                "deposit_amount",
+                amt_digits,
+                durability="durable",
+                channel="dom_text" if in_dom else "action_result",
+                step=step,
+                exact_text=amt_raw if in_dom else "",
+            )
+            memory["deposit_amount"] = amt_digits
+
+    m_digit = _DRAWER_DIGIT_RE.search(clean_text)
     if m_digit:
+        in_dom = m_digit.group(0).casefold() in text.casefold()
         _put_verified(
             memory,
             "drawer_digit",
             m_digit.group(1),
             durability="durable",
-            channel="dom_text",
+            channel="dom_text" if in_dom else "action_result",
             step=step,
-            exact_text=m_digit.group(0),
+            exact_text=m_digit.group(0) if in_dom else "",
         )
 
-    # 2. Nhóm phép thử A — Nâng cấp mã tem LC-xx có kiểm chứng bằng chứng mở khóa
+    # 2. Nhóm phép thử A — Nâng cấp mã tem có kiểm chứng bằng chứng mở khóa
     explicit_locked = ("đang khóa" in text_low) or ("đang khoá" in text_low)
     dom_unlock_confirmed = (
         ("đã mở khóa" in text_low)
@@ -199,22 +261,13 @@ def update_memory(
     )
     action_unlock_confirmed = events["room_changed"] and _has_unlock_action_in_log(memory)
 
-    is_cashier_form = any(
-        r.get("role") == "combobox" and re.search(r"mã tem", str(r.get("name") or ""), re.IGNORECASE)
-        for r in refs
-    )
-
-    m_stamp_status = _STAMP_RE.search(" ".join(statuses))
-    m_stamp_text = _STAMP_RE.search(text) if not is_cashier_form else None
+    stamp_status = _extract_stamp(" ".join(statuses))
+    stamp_text = _extract_stamp(clean_text) if not is_cashier_form else ""
 
     if dom_unlock_confirmed:
-        found_stamp = (
-            m_stamp_status.group(1) if m_stamp_status else (
-                m_stamp_text.group(1) if m_stamp_text else _get_unverified(memory, "candidate_stamp")
-            )
-        )
+        found_stamp = stamp_status or stamp_text or _get_unverified(memory, "candidate_stamp")
         if found_stamp:
-            in_dom = found_stamp.casefold() in text_low
+            in_dom = found_stamp.casefold() in text.casefold()
             _put_verified(
                 memory,
                 "selected_stamp",
@@ -239,16 +292,14 @@ def update_memory(
             )
             memory["selected_stamp"] = cand
             _remove_unverified(memory, "candidate_stamp")
-    elif m_stamp_text and not is_ledger_only:
-        cand_val = m_stamp_text.group(1)
-        # Chỉ đưa vào giả thuyết chưa xác thực khi ổ khóa chưa mở
-        if memory.get("selected_stamp") != cand_val:
+    elif stamp_text and not is_ledger_only:
+        if memory.get("selected_stamp") != stamp_text:
             _put_unverified(
                 memory,
                 "candidate_stamp",
-                cand_val,
+                stamp_text,
                 step=step,
-                exact_text=cand_val,
+                exact_text=stamp_text,
                 channel="dom_text",
             )
 

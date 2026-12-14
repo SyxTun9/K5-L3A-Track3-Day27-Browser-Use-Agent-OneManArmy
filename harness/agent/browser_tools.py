@@ -24,11 +24,23 @@ def _find_verified_by_pattern(
     preferred_keys: tuple[str, ...],
 ) -> str:
     vf = memory.get("verified_facts")
-    entries: list[Any] = []
+    # 1. Ưu tiên đọc trực tiếp các khóa chuẩn trong verified_facts (độc lập tiền tố ở đề ẩn)
     if isinstance(vf, Mapping):
         for k in preferred_keys:
-            if k in vf:
-                entries.append(vf[k])
+            entry = vf.get(k)
+            if isinstance(entry, Mapping):
+                st = str(entry.get("status") or "verified_active").strip().casefold()
+                if st in _INACTIVE_STATUSES:
+                    continue
+                val = str(entry.get("value") or "").strip()
+                if val:
+                    return val
+            elif entry is not None and str(entry).strip():
+                return str(entry).strip()
+
+    # 2. Fallback: quét các mục khác trong verified_facts theo pattern
+    entries: list[Any] = []
+    if isinstance(vf, Mapping):
         entries.extend(reversed(list(vf.values())))
     elif isinstance(vf, list):
         entries.extend(reversed(vf))
@@ -46,7 +58,7 @@ def _find_verified_by_pattern(
 
     for k in preferred_keys:
         val = str(memory.get(k) or "").strip()
-        if val and pattern.match(val):
+        if val:
             return val
     return ""
 

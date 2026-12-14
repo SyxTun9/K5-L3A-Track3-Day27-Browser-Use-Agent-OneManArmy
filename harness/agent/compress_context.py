@@ -10,6 +10,7 @@ from harness.runtime.types import Snapshot, StepContext
 MAX_COMPRESSED_CHARS = 58_000
 _REFS_BLOCK_RE = re.compile(r"(interactive_refs:\n)(\[.*?\])(\n</current_snapshot>)", re.DOTALL)
 _PROG_BLOCK_RE = re.compile(r"(<progress_log>\n)(\{.*?\})(\n</progress_log>)", re.DOTALL)
+_TRIED_KEEP_KEYS = ("step", "action_type", "name", "region", "ok", "error_code")
 
 
 def _compact_json_block(match: re.Match[str], *, trim_tried: bool = False) -> str:
@@ -19,10 +20,15 @@ def _compact_json_block(match: re.Match[str], *, trim_tried: bool = False) -> st
     except Exception:  # noqa: BLE001
         return match.group(0)
     if trim_tried and isinstance(data, dict) and isinstance(data.get("tried_actions_log"), list):
-        log = data["tried_actions_log"]
-        if len(log) > 8:
-            data = dict(data)
-            data["tried_actions_log"] = log[-8:]
+        log = data["tried_actions_log"][-6:]
+        compact_log = [
+            {k: e[k] for k in _TRIED_KEEP_KEYS if k in e and e[k] not in ("", None)}
+            if isinstance(e, dict)
+            else e
+            for e in log
+        ]
+        data = dict(data)
+        data["tried_actions_log"] = compact_log
     compact = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     return f"{prefix}{compact}{suffix}"
 
@@ -39,11 +45,8 @@ def compress_context(
         return default_prompt
 
     out = default_prompt
-    # 1. Nén JSON của interactive_refs và <progress_log> (chỉ giữ 8 bước gần nhất trong tried_actions_log)
     out = _REFS_BLOCK_RE.sub(lambda m: _compact_json_block(m, trim_tried=False), out)
     out = _PROG_BLOCK_RE.sub(lambda m: _compact_json_block(m, trim_tried=True), out)
-
-    # 2. Gộp dòng trống thừa
     out = re.sub(r"\n{3,}", "\n\n", out).strip()
 
     if len(out) > MAX_COMPRESSED_CHARS:

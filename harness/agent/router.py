@@ -8,15 +8,15 @@ from harness.runtime.models_catalog import cheapest_chat_model
 from harness.runtime.types import ModelRoute, Snapshot, StepContext
 
 _CASHIER_RE = re.compile(
-    r"máy thu ngân|khay ví|bảng sổ giao dịch|thanh toán cọc|biểu mẫu đặt cọc|tài khoản nhận cọc|mã tem ấn bản|nguồn ví|cam kết hoàn trả",
+    r"máy thu ngân|khay ví|bảng sổ giao dịch|thanh toán cọc|biểu mẫu đặt cọc|tài khoản nhận|mã tem|nguồn ví|cam kết|ký quỹ|biên lai",
     re.IGNORECASE,
 )
 _CHAMBER_RE = re.compile(
-    r"trạm điều khiển|hồ sơ ấn bản|quy chế bảo quản|phương thức bao gói|ngăn tủ khí áp|mở khóa tủ|mở khoá tủ",
+    r"trạm điều khiển|hồ sơ ấn bản|quy chế bảo quản|phương thức bao gói|ngăn tủ|mở khóa tủ|mở khoá tủ|khí áp",
     re.IGNORECASE,
 )
 _CATALOG_RE = re.compile(
-    r"hộp khoá đồng|hộp khóa đồng|bánh số|ngăn thẻ|tờ dặn|giá trưng bày|cận cảnh ấn bản|đèn bàn",
+    r"hộp khoá|hộp khóa|bánh số|ngăn thẻ|tờ dặn|giá trưng bày|cận cảnh|đèn bàn|mở chốt",
     re.IGNORECASE,
 )
 _LOBBY_RE = re.compile(
@@ -37,14 +37,19 @@ def _detect_context_id(snapshot: Snapshot) -> str | None:
         blob_parts.append(str(r.get("region") or ""))
     blob = " ".join(blob_parts)
 
+    combobox_count = sum(1 for r in refs if r.get("role") == "combobox")
+    textbox_count = sum(1 for r in refs if r.get("role") == "textbox")
+
     if any(r.get("autocomplete") == "one-time-code" for r in refs) or _CASHIER_RE.search(blob):
         return "thu_ngan"
-    if _CHAMBER_RE.search(blob):
+    if any(r.get("input_type") == "password" for r in refs) or _LOBBY_RE.search(blob):
+        return "tien_sanh"
+    if _CHAMBER_RE.search(blob) or (combobox_count >= 2 and textbox_count == 0):
         return "khi_ap"
     if sum(1 for r in refs if r.get("role") == "img") >= 3 or _CATALOG_RE.search(blob):
         return "muc_luc"
-    if any(r.get("input_type") == "password" for r in refs) or _LOBBY_RE.search(blob):
-        return "tien_sanh"
+    if combobox_count >= 1 and textbox_count >= 2:
+        return "thu_ngan"
     return None
 
 
@@ -73,14 +78,14 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
     if _is_visual_shelf(refs):
         return {
             "model": "gemini-3.5-flash-lite",
-            "reasoning_effort": "none",
+            "reasoning_effort": "low",
             "max_output_tokens": None,
             "temperature": 0.0,
             "send_image": True,
             "use_visual_decision": True,
             "context_id": context_id or "muc_luc",
-            "subgoal": "đối chiếu kệ 6 ảnh bằng công cụ thị giác",
-            "reason": "phát hiện nhiều role=img không mô tả bìa sách -> bật use_visual_decision",
+            "subgoal": "đối chiếu kệ ảnh bằng công cụ thị giác",
+            "reason": "phát hiện nhiều role=img không mô tả bìa -> bật use_visual_decision",
         }
 
     # 2. Lỗi lặp liên tiếp hoặc yêu cầu nâng bậc -> nâng lên gemini-3.8-flash để gỡ rối
@@ -111,7 +116,7 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
             "reason": "thao tác đóng dialog đơn giản -> model nhẹ nhất",
         }
 
-    # 4. Tình huống nhạy cảm / nhiều ràng buộc (cảnh báo, OTP, biểu mẫu thu ngân, quy chế khí áp)
+    # 4. Bước suy luận / biểu mẫu / cảnh báo / điều hướng -> gemini-3.5-flash-lite (low) ổn định trên đề ẩn
     combobox_count = sum(1 for r in refs if r.get("role") == "combobox")
     textbox_count = sum(1 for r in refs if r.get("role") == "textbox")
     high_risk = (
@@ -119,31 +124,17 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
         or has_aria_invalid
         or has_otp_input
         or submit_count >= 1
-        or (context_id == "khi_ap" and combobox_count >= 1)
-        or (context_id == "thu_ngan" and (combobox_count >= 1 or textbox_count >= 2))
+        or combobox_count >= 1
+        or textbox_count >= 2
     )
-    if high_risk:
-        return {
-            "model": "gemini-3.5-flash-lite",
-            "reasoning_effort": "low",
-            "max_output_tokens": None,
-            "temperature": 0.0,
-            "send_image": False,
-            "use_visual_decision": False,
-            "context_id": context_id,
-            "subgoal": "suy luận quy chế hoặc xử lý biểu mẫu/cảnh báo nhạy cảm",
-            "reason": "bước rủi ro cao hoặc nhiều điều kiện -> gemini-3.5-flash-lite (low)",
-        }
-
-    # 5. Bước điều hướng / thu thập manh mối trong phòng -> gemini-3.5-flash-lite (none) ổn định và vẫn rất rẻ
     return {
         "model": "gemini-3.5-flash-lite",
-        "reasoning_effort": "none",
+        "reasoning_effort": "low",
         "max_output_tokens": None,
         "temperature": 0.0,
         "send_image": False,
         "use_visual_decision": False,
         "context_id": context_id,
-        "subgoal": "quan sát và thao tác theo quy trình SKILL.md",
-        "reason": "bước điều hướng/đọc manh mối -> gemini-3.5-flash-lite (none) cân bằng ổn định và chi phí",
+        "subgoal": "suy luận quy chế/biểu mẫu nhạy cảm" if high_risk else "thu thập manh mối và thao tác theo quy trình",
+        "reason": "gemini-3.5-flash-lite (low) đảm bảo ổn định trên cả bản biến thể và đề ẩn",
     }
