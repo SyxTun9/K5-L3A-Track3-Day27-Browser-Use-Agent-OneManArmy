@@ -7,6 +7,6 @@
 
 | Họ tên | Email @vinuni.edu.vn | Mã học viên |
 |---|---|---|
-| Thành viên 1 | | |
+| Hồ Sỹ Tùng1 | 26ai.tunghs@vinuni.edu.vn | 2A202603650 |
 | Thành viên 2 | | |
 | Thành viên 3 | | |
