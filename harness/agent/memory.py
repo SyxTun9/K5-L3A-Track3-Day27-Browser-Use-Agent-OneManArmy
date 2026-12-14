@@ -15,10 +15,10 @@ _STAMP_GENERIC_RE = re.compile(
 _NON_STAMP_PREFIXES = ("PH-", "TV-", "VI-", "TK-")
 
 _RECEIVER_LABEL_RE = re.compile(
-    r"(?:tài khoản|thụ hưởng|người nhận|stk)[^\n:]*[:\n]+\s*([A-Z]{2,5}-[A-Z0-9]+(?:-[A-Z0-9]+)*)",
-    re.IGNORECASE,
+    r"(?i:tài khoản|thụ hưởng|người nhận|stk)[^\n:]*[:\n]+\s*([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)",
 )
 _RECEIVER_TK_RE = re.compile(r"\b(TK-[A-Z0-9]+(?:-[A-Z0-9]+)*)\b")
+_UNLOCK_FAIL_RE = re.compile(r"ổ kho[áa].*chưa bật|chưa bật được chốt|tổ hợp.*chưa|wrong_combination", re.IGNORECASE)
 
 _AMOUNT_LABEL_RE = re.compile(
     r"(?:mức cọc|tiền cọc|ký quỹ|bảo đảm|tạm giữ|số tiền\s+(?:cọc|nộp|quy định)|phí\s+cọc)[^\n\d]*([\d]{1,3}(?:[.,]\d{3})+|\d{5,})",
@@ -302,6 +302,24 @@ def update_memory(
                 exact_text=stamp_text,
                 channel="dom_text",
             )
+
+    # 2b. Theo dõi lỗi mở chốt khóa đồng để kích hoạt kiểm chứng thị giác tăng cường
+    if events["room_changed"]:
+        memory["_m1_unlock_failed"] = False
+    elif any(_UNLOCK_FAIL_RE.search(a) for a in alerts) or _UNLOCK_FAIL_RE.search(clean_text):
+        memory["_m1_unlock_failed"] = True
+        failed_cand = _get_unverified(memory, "candidate_stamp")
+        failed_list = list(memory.get("_m1_failed_stamps") or [])
+        if failed_cand and failed_cand not in failed_list:
+            failed_list.append(failed_cand)
+            memory["_m1_failed_stamps"] = failed_list
+        _put_unverified(
+            memory,
+            "failed_unlock_warning",
+            f"Tổ hợp vừa thử bị từ chối (mã tem đã thử sai: {', '.join(failed_list) or 'chưa rõ'}) — hãy đóng hộp khóa và kiểm tra lại ảnh kệ sách để chọn vị trí khác!",
+            step=step,
+            channel="action_result",
+        )
 
     # 3. Nhóm phép thử D — Hạ trạng thái biểu mẫu (ephemeral) khi có alert/form_rebuilt, giữ nguyên dữ kiện bền (durable)
     has_aria_invalid = any(bool(r.get("aria_invalid")) for r in refs)

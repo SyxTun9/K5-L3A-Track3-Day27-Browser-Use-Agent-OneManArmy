@@ -62,20 +62,56 @@ def _is_visual_shelf(refs: list[dict[str, Any]]) -> bool:
     return False
 
 
+def _is_book_closeup(refs: list[dict[str, Any]]) -> bool:
+    return any(
+        r.get("role") == "img" and "cận cảnh" in str(r.get("name") or "").lower()
+        for r in refs
+    )
+
+
 def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
     """Chọn model Gemini từ `models_allowed.json`, khối `context_id` và cờ thị giác `use_visual_decision`."""
     refs = list(snapshot.get("refs") or [])
+    memory = ctx.get("memory") or {}
     has_alert = bool(snapshot.get("alerts"))
     has_aria_invalid = any(bool(r.get("aria_invalid")) for r in refs)
     has_otp_input = any(r.get("autocomplete") == "one-time-code" for r in refs)
     has_dialog = any(bool(r.get("in_dialog")) for r in refs)
+    has_closeup = any(str(r.get("name") or "").startswith("Cất lại:") for r in refs)
+    m1_unlock_failed = bool(memory.get("_m1_unlock_failed"))
     failures = int(ctx.get("consecutive_failures") or 0)
     submit_count = int(ctx.get("submit_count") or 0)
     upgrade_requested = bool(ctx.get("weak_requested_upgrade"))
     context_id = _detect_context_id(snapshot)
 
-    # 1. Kệ ảnh nhiều vật phẩm thiếu mô tả trực quan -> bật công cụ thị giác gemini-decision-1
+    # 1a. Đang xem cận cảnh ảnh bìa sách độ phân giải cao -> bật vision (gemini-3.8-flash) kiểm chứng khớp Tờ dặn
+    if _is_book_closeup(refs):
+        return {
+            "model": "gemini-3.8-flash",
+            "reasoning_effort": "low",
+            "max_output_tokens": None,
+            "temperature": 0.0,
+            "send_image": True,
+            "use_visual_decision": False,
+            "context_id": context_id or "muc_luc",
+            "subgoal": "kiểm chứng trực quan ảnh bìa cận cảnh khớp Tờ dặn",
+            "reason": "cận cảnh ấn bản có ảnh lớn -> gửi ảnh cho gemini-3.8-flash xác nhận không phải bẫy",
+        }
+
+    # 1b. Kệ nhiều ảnh thiếu mô tả trực quan -> bật công cụ thị giác gemini-decision-1 (hoặc vision recovery nếu vừa mở khóa sai)
     if _is_visual_shelf(refs):
+        if m1_unlock_failed and not has_closeup:
+            return {
+                "model": "gemini-3.8-flash",
+                "reasoning_effort": "medium",
+                "max_output_tokens": None,
+                "temperature": 0.0,
+                "send_image": True,
+                "use_visual_decision": False,
+                "context_id": context_id or "muc_luc",
+                "subgoal": "tự soi ảnh kệ 6 ấn bản bằng gemini-3.8-flash sau khi mở khóa sai",
+                "reason": "mở khóa lần trước thất bại -> gửi ảnh chụp kệ cho gemini-3.8-flash chọn lại vị trí đúng",
+            }
         return {
             "model": "gemini-3.5-flash-lite",
             "reasoning_effort": "low",

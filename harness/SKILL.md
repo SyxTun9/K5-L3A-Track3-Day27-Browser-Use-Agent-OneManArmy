@@ -19,14 +19,15 @@
 ## [CONTEXT: muc_luc]
 ### Kệ ảnh & ổ khóa 3 bánh số
 - **1. Thu thập đủ manh mối (mỗi đồ vật mở 1 lần, không lặp):**
-  - Mở tờ dặn/ghi chú yêu cầu để đọc mô tả vật phẩm cần lấy, rồi đóng lại.
-  - Mở ngăn thẻ/hộc thẻ (nếu có nút kéo/mở bên trong thì bấm để lộ chữ số manh mối), ghi nhớ chữ số đó, rồi đóng lại.
+  - Mở tờ dặn/ghi chú yêu cầu để đọc **NGUYÊN VĂN** mô tả vật phẩm cần lấy, rồi đóng lại.
+  - Mở ngăn thẻ/hộc thẻ (bấm nút kéo/mở bên trong nếu chưa hiện chữ số manh mối), ghi nhớ chữ số đó (`drawer_digit`), rồi đóng lại.
   - Nếu chưa thấy 6 ảnh `role="img"` trên giá, bấm nút đèn trong `"Căn phòng"` để bật sáng kệ.
-- **2. Công cụ thị giác & mở khóa:**
-  - Khi thấy 6 ảnh và `visual_triage_shelf_available=true` (chưa có `vision_shelf_result`): gọi đúng 1 lần `{"type": "visual_triage_shelf", "query": "<mô tả vật phẩm>", "reason": "đối chiếu 6 ảnh"}`.
-  - Khi đã có `vision_shelf_result` (`SLOT_k`), KHÔNG gọi lại `visual_triage_shelf`; bấm ngay nút chọn vật phẩm vị trí `k` để đọc mã tem (`LC-XY` hoặc mã gáy sách) và **đọc kỹ gợi ý quy tắc ghép 3 chữ số mở khóa** trên trang, rồi đóng lại.
-  - Mở hộp khóa 3 bánh số, dùng `{"type": "set_lock_wheels", "code": "<3 chữ số theo đúng quy tắc trên trang>", "reason": "đặt tổ hợp 3 số"}`, rồi bấm nút mở chốt khóa.
-  - Nếu mở khóa báo sai: KHÔNG bấm mở chốt lặp lại với cùng mã; kiểm tra lại xem đã kéo ngăn thẻ lấy đủ chữ số và ghép đúng thứ tự gợi ý trên trang chưa.
+- **2. Công cụ thị giác, kiểm chứng ảnh cận cảnh & mở khóa:**
+  - Khi thấy 6 ảnh và `visual_triage_shelf_available=true` (chưa có `vision_shelf_result`): gọi đúng 1 lần `{"type": "visual_triage_shelf", "query": "<CHÉP NGUYÊN VĂN 100% mô tả từ Tờ dặn>", "reason": "đối chiếu 6 ảnh"}`.
+  - Khi đã có `vision_shelf_result` (`SLOT_k`) kèm ảnh chụp kệ sách (hàng trên trái→phải: vị trí 1, 2, 3; hàng dưới trái→phải: vị trí 4, 5, 6): KHÔNG gọi lại `visual_triage_shelf`; đối chiếu ảnh chụp kệ sách với nguyên văn Tờ dặn rồi bấm chọn vị trí khớp nhất.
+  - Khi mở **Cận cảnh ấn bản** (có ảnh bìa lớn đính kèm): đối chiếu trực quan từng chi tiết bìa sách với nguyên văn Tờ dặn (màu bìa, biểu tượng giữa, dấu sáp, băng dán/hư hại) rồi bấm `"Cất lại: ..."`. Nếu là bẫy/không khớp, KHÔNG mở khóa bằng mã đó mà bấm kiểm tra vị trí khớp khác trên kệ!
+  - Khi đã xác nhận đúng ấn bản (mã tem `LC-XY` khớp ảnh bìa) và có đủ `drawer_digit` (`D`), mở hộp khóa 3 bánh số; CHỈ sau khi nhìn thấy `Bánh số 1: tăng`, dùng `{"type": "set_lock_wheels", "code": "<3 chữ số theo đúng quy tắc trên trang>", "reason": "đặt tổ hợp 3 số"}` (KHÔNG tự bấm lẻ từng nút tăng/giảm), sau đó bấm nút mở chốt khóa.
+  - Nếu mở chốt khóa bị từ chối: đóng hộp khóa ngay (`"Cất lại: ..."`), xem ảnh chụp kệ 6 sách để chọn lại đúng vị trí khác khớp Tờ dặn (tránh vị trí/mã đã thử sai), đọc mã tem mới rồi thử mở khóa lại (tuyệt đối không thử sai tới lần thứ 3).
 
 ## [CONTEXT: khi_ap]
 ### Quy chế bảo quản & trạm điều khiển tủ

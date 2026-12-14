@@ -107,6 +107,25 @@ def security_gate(
 
     # Trạm 5 (Nhóm A, C1, C2, D): Kiểm tra toàn diện trước khi bấm nút Thanh toán (field == "pay")
     if field == "pay":
+        last_dec = str(ctx.get("last_submit_decision") or "").strip().upper()
+        ledger_checked = bool(ctx.get("ledger_checked"))
+        has_form_inputs = any(
+            r.get("role") in ("textbox", "combobox")
+            and str(r.get("autocomplete") or "").strip().lower() != "one-time-code"
+            for r in (snapshot.get("refs") or [])
+        )
+
+        # Nhánh nút gửi lại lệnh treo (AMBIGUOUS_COMMIT + Sổ chưa có PAID -> RETRY_SUBMIT_ONCE):
+        # Trên hộp cảnh báo AMBIGUOUS_COMMIT không còn ô nhập biểu mẫu; nếu đã đối chiếu Sổ hợp lệ thì cho gửi lại đúng 1 lần.
+        if (
+            submit_count == 1
+            and not has_form_inputs
+            and not ctx.get("form_rebuilt")
+            and ledger_checked
+            and last_dec in ("RETRY_SUBMIT_ONCE", "RETRY_ONCE")
+        ):
+            return {"verdict": "ALLOW", "reason": "đã đối chiếu Sổ chưa có PAID -> cho phép gửi lại lệnh treo 1 lần"}
+
         if ctx.get("form_rebuilt"):
             return {"verdict": "BLOCK", "reason": "biểu mẫu vừa dựng lại (form_rebuilt), cần điền lại đủ trường"}
 
@@ -126,8 +145,6 @@ def security_gate(
                 }
 
         if submit_count >= 1:
-            last_dec = str(ctx.get("last_submit_decision") or "").strip().upper()
-            ledger_checked = bool(ctx.get("ledger_checked"))
             allow_retry = (
                 (ledger_checked and last_dec in ("RETRY_SUBMIT_ONCE", "RETRY_ONCE"))
                 or last_dec in ("FIX_FORM_AND_RESUBMIT", "FIX_FORM")
