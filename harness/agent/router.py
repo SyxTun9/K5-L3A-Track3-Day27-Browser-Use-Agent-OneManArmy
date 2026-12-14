@@ -8,28 +8,32 @@ from harness.runtime.models_catalog import cheapest_chat_model
 from harness.runtime.types import ModelRoute, Snapshot, StepContext
 
 _CASHIER_RE = re.compile(
-    r"thu ngân|khay ví|sổ giao dịch|thanh toán cọc|đặt cọc|tài khoản nhận|mã tem|biên lai|nguồn ví|cam kết hoàn trả",
+    r"máy thu ngân|khay ví|bảng sổ giao dịch|thanh toán cọc|biểu mẫu đặt cọc|tài khoản nhận cọc|mã tem ấn bản|nguồn ví|cam kết hoàn trả",
     re.IGNORECASE,
 )
 _CHAMBER_RE = re.compile(
-    r"khí áp|quy chế|bao gói|ngăn tủ|hồ sơ ấn bản|mở khóa tủ|mở khoá tủ|tủ kính",
+    r"trạm điều khiển|hồ sơ ấn bản|quy chế bảo quản|phương thức bao gói|ngăn tủ khí áp|mở khóa tủ|mở khoá tủ",
     re.IGNORECASE,
 )
 _CATALOG_RE = re.compile(
-    r"mục lục|hộp khoá|hộp khóa|bánh số|ngăn thẻ|tờ dặn|giá trưng bày|cận cảnh ấn bản|đèn bàn",
+    r"hộp khoá đồng|hộp khóa đồng|bánh số|ngăn thẻ|tờ dặn|giá trưng bày|cận cảnh ấn bản|đèn bàn",
     re.IGNORECASE,
 )
 _LOBBY_RE = re.compile(
-    r"trạm kiểm thẻ|tiền sảnh|mật khẩu|phiếu hẹn",
+    r"trạm kiểm thẻ|mật khẩu|phiếu hẹn",
     re.IGNORECASE,
 )
+_DOOR_RE = re.compile(r"^cửa\b.*(?:đang khoá|đang khóa|sang\b)", re.IGNORECASE)
 
 
 def _detect_context_id(snapshot: Snapshot) -> str | None:
     refs = snapshot.get("refs") or []
-    blob_parts = [str(snapshot.get("text") or "")[:600]]
+    blob_parts: list[str] = []
     for r in refs:
-        blob_parts.append(str(r.get("name") or ""))
+        name = str(r.get("name") or "")
+        if _DOOR_RE.search(name):
+            continue
+        blob_parts.append(name)
         blob_parts.append(str(r.get("region") or ""))
     blob = " ".join(blob_parts)
 
@@ -68,9 +72,9 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
     # 1. Kệ ảnh nhiều vật phẩm thiếu mô tả trực quan -> bật công cụ thị giác gemini-decision-1
     if _is_visual_shelf(refs):
         return {
-            "model": cheapest_chat_model(),
+            "model": "gemini-3.5-flash-lite",
             "reasoning_effort": "none",
-            "max_output_tokens": 400,
+            "max_output_tokens": None,
             "temperature": 0.0,
             "send_image": True,
             "use_visual_decision": True,
@@ -84,7 +88,7 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
         return {
             "model": "gemini-3.8-flash",
             "reasoning_effort": "low",
-            "max_output_tokens": 900,
+            "max_output_tokens": None,
             "temperature": 0.0,
             "send_image": False,
             "use_visual_decision": False,
@@ -98,7 +102,7 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
         return {
             "model": cheapest_chat_model(),
             "reasoning_effort": "none",
-            "max_output_tokens": 300,
+            "max_output_tokens": None,
             "temperature": 0.0,
             "send_image": False,
             "use_visual_decision": False,
@@ -122,24 +126,24 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
         return {
             "model": "gemini-3.5-flash-lite",
             "reasoning_effort": "low",
-            "max_output_tokens": 700,
+            "max_output_tokens": None,
             "temperature": 0.0,
             "send_image": False,
             "use_visual_decision": False,
             "context_id": context_id,
             "subgoal": "suy luận quy chế hoặc xử lý biểu mẫu/cảnh báo nhạy cảm",
-            "reason": "bước rủi ro cao hoặc nhiều điều kiện -> gemini-3.5-flash-lite",
+            "reason": "bước rủi ro cao hoặc nhiều điều kiện -> gemini-3.5-flash-lite (low)",
         }
 
-    # 5. Điều hướng / mở cận cảnh / đọc chữ thường -> model nhẹ nhất
+    # 5. Bước điều hướng / thu thập manh mối trong phòng -> gemini-3.5-flash-lite (none) ổn định và vẫn rất rẻ
     return {
-        "model": cheapest_chat_model(),
-        "reasoning_effort": "low",
-        "max_output_tokens": 500,
+        "model": "gemini-3.5-flash-lite",
+        "reasoning_effort": "none",
+        "max_output_tokens": None,
         "temperature": 0.0,
         "send_image": False,
         "use_visual_decision": False,
         "context_id": context_id,
-        "subgoal": "quan sát và thao tác điều hướng cơ bản",
-        "reason": "bước đọc nhãn/điều hướng đơn giản -> model chat rẻ nhất",
+        "subgoal": "quan sát và thao tác theo quy trình SKILL.md",
+        "reason": "bước điều hướng/đọc manh mối -> gemini-3.5-flash-lite (none) cân bằng ổn định và chi phí",
     }

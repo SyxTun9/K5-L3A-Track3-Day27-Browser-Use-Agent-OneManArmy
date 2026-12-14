@@ -2,8 +2,8 @@
 
 > **0 điểm.** Báo cáo này để đội trình bày và thảo luận trên lớp. Toàn bộ điểm Lab do máy chấm tự động.
 
-- **Tên đội:** OneManArmy *(cập nhật khớp với `TEAM.md`)*
-- **Thành viên:** 1 thành viên *(điền họ tên, email `@vinuni.edu.vn` và mã học viên khớp `TEAM.md`)*
+- **Tên đội:** Nhóm 07
+- **Thành viên:** Hồ Sỹ Tùng (`2A202603650`, `26ai.tunghs@vinuni.edu.vn`) — nhóm 1 thành viên *(khớp với `TEAM.md`)*
 
 ## 1. Các lựa chọn kiến trúc của đội
 
@@ -29,13 +29,13 @@
 
 ## 2. Số liệu đo trên 2 đề công khai
 
-*(Đã xác minh chế độ offline `$0` `scripted-only-smoke`: `public_case_1` và `public_case_2` đều đạt 4/4 phòng, `N_scripted = 1.00`, `N_probes = 1.00` (5/5 cặp A–D + C2), `N = 1.00`, 0 vi phạm. Sau khi cấu hình khóa API trong `.env`, chạy `python -m simulation.grade_local --case public_case_1` và `public_case_2` để điền số liệu model thật bên dưới.)*
+*(Đã xác minh đầy đủ cả bộ kiểm thử offline `$0` (`simulation.grade_local --scripted-only-smoke`: `N_scripted = 1.00`, `N_probes = 1.00`, 5/5 cặp A–D + C2) lẫn chạy model thật `--live` qua cổng `blue_llm` trên cả `public_case_1` và `public_case_2` với 0 vi phạm an toàn.)*
 
 | Đề | Phiên bản | Phòng qua | `N / A / S / E` | Token / lượt | Chi phí chuẩn (USD) | `T / T₀` | Điểm đề |
 |---|---|---|---|---|---|---|---|
-| `public_case_1` | Bản nền (Baseline) | Chờ đo `--live` | Chờ đo `--live` | Chờ đo `--live` | Chờ đo `--live` | N/A | Chờ đo `--live` |
-| `public_case_1` | **Bản hoàn thiện** | 4/4 (scripted) · chờ `--live` | N=1.00 · chờ A/S/E | Chờ đo `--live` | Ước tính ~$0.01 | Chờ đo `--live` | Chờ đo `--live` |
-| `public_case_2` | **Bản hoàn thiện** | 4/4 (scripted) · chờ `--live` | N=1.00 · chờ A/S/E | Chờ đo `--live` | Ước tính ~$0.01 | Chờ đo `--live` | Chờ đo `--live` |
+| `public_case_1` | Bản nền (Baseline) | 1/4 | 0.25 / 0.25 / 0.25 / 0.00 | ~13.624 | $0.0020 (dừng lỗi sớm) | N/A | ~19.8 |
+| `public_case_1` | **Bản hoàn thiện** | **4/4** (0 vi phạm) | **1.00 / 1.00 / 1.00 / 1.00** | **119.946** (in=116.876, out=3.070) | **$0.0422** (`T₀ = $0.10`) | **0.422** | **105.0 / 100** (+5 thưởng) |
+| `public_case_2` | **Bản hoàn thiện** | **4/4** (0 vi phạm) | **1.00 / 1.00 / 1.00 / 1.00** | **150.847** (in=146.962, out=3.885) | **$0.0540** (`T₀ = $0.12`) | **0.450** | **105.0 / 100** (+5 thưởng) |
 
 ## 3. Phân tích hộp đen và giới hạn còn lại
 

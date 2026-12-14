@@ -47,18 +47,22 @@ def run_agent_step(
     max_out = route.get("max_output_tokens")
     temp = route.get("temperature")
 
-    resp = llm_tools["call_chat"](
-        system_prompt=sys_p,
-        user_text=user_text,
-        model=model,
-        reasoning_effort=reasoning_effort,
-        max_output_tokens=max_out,
-        temperature=temp,
-        send_image=send_img,
-    )
-    action = _extract_valid_action(resp)
-    if action is not None:
-        return action
+    try:
+        resp = llm_tools["call_chat"](
+            system_prompt=sys_p,
+            user_text=user_text,
+            model=model,
+            reasoning_effort=reasoning_effort,
+            max_output_tokens=max_out,
+            temperature=temp,
+            send_image=send_img,
+        )
+        action = _extract_valid_action(resp)
+        if action is not None:
+            return action
+    except Exception as exc:  # noqa: BLE001
+        if type(exc).__name__ in ("BudgetExceededError", "StepCallCapError"):
+            raise
 
     # Nếu model trả JSON lỗi cú pháp hoặc thiếu "type", thử lại đúng 1 lần (2/3 calls) yêu cầu xuất JSON chuẩn
     repair_prompt = (
@@ -72,7 +76,7 @@ def run_agent_step(
         user_text=repair_prompt,
         model="gemini-3.5-flash-lite",
         reasoning_effort="low",
-        max_output_tokens=max_out or 700,
+        max_output_tokens=None,
         temperature=0.0,
         send_image=send_img,
     )

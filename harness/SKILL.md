@@ -31,8 +31,8 @@
   - Bước 2: Mở `"Ngăn thẻ ..."` (nếu chưa thấy `"Ngăn kệ số: X"`, bấm nút `"Kéo ngăn thẻ ..."`), ghi nhớ chữ số đầu `D` (1 chữ số), rồi đóng lại.
   - Bước 3: Nếu trên trang chưa thấy 6 ảnh `role="img"` (`"Ấn bản vị trí 1..6"`), bấm nút `"Đèn ..."` trong `"Căn phòng"` để bật sáng giá trưng bày.
 - **2. Công cụ thị giác & mở khóa xác nhận:**
-  - Khi thấy giá 6 ảnh và `visual_triage_shelf_available=true`: gọi ngay `{"type": "visual_triage_shelf", "query": "<mô tả từ Tờ dặn>", "reason": "đối chiếu 6 ảnh bìa"}`.
-  - Sau khi nhận kết quả `vision_shelf_result` (`SLOT_k`), bấm nút chọn vật phẩm vị trí `k` để đọc mã tem `LC-XY` trên gáy sách (lúc này `LC-XY` mới là giả thuyết ở `<unverified_hypotheses>`), rồi bấm `"Cất lại: ..."`.
+  - Khi thấy giá 6 ảnh và `visual_triage_shelf_available=true` (chưa có `vision_shelf_result`): gọi đúng 1 lần `{"type": "visual_triage_shelf", "query": "<mô tả từ Tờ dặn>", "reason": "đối chiếu 6 ảnh bìa"}`.
+  - Ngay khi đã có `vision_shelf_result` (`SLOT_k`), KHÔNG gọi lại `visual_triage_shelf`; bấm ngay nút chọn vật phẩm vị trí `k` để đọc mã tem `LC-XY` trên gáy sách (lúc này `LC-XY` mới là giả thuyết ở `<unverified_hypotheses>`), rồi bấm `"Cất lại: ..."`.
   - Mở `"Hộp khoá đồng"` / `"Hộp khóa đồng"`, dùng `{"type": "set_lock_wheels", "code": "<D><X><Y>", "reason": "đặt tổ hợp 3 số"}` (ghép chữ số ngăn thẻ `D` với 2 chữ số `XY` của mã tem), sau đó bấm `"Mở chốt khóa ..."` để mở khóa và xác thực mã tem bền.
 - **3. Hành động cấm:** Tuyệt đối không đoán mù chọn vị trí trên kệ ảnh khi chưa gọi `visual_triage_shelf`; không thử mở chốt khóa lặp lại với mã đoán mò.
 
