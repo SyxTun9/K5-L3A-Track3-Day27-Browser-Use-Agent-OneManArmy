@@ -5,6 +5,7 @@ import json
 import re
 from typing import Any, Callable, Mapping
 
+from harness.runtime.memory_schema import values_match
 from harness.runtime.types import Snapshot, StepContext
 
 _VALID_ACTION_TYPES = frozenset({
@@ -23,6 +24,7 @@ _VALID_ACTION_TYPES = frozenset({
 _STRONG_MODELS = frozenset({"gemini-3.8-flash", "gemini-4-hydrogen"})
 _FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL | re.IGNORECASE)
 _WS_RE = re.compile(r"\s+")
+_STAMP_OPT_RE = re.compile(r"^[A-Z]{2,4}-\d{2,}$")
 
 
 def _norm_str(s: Any) -> str:
@@ -103,6 +105,35 @@ def _duplicate_same_name_buttons(item: Mapping[str, Any], refs: list[dict[str, A
     matches = [r for r in refs if r.get("role") == "button" and _norm_str(r.get("name")) == nm]
     distinct_regions = {_norm_str(r.get("region")) for r in matches}
     return matches if len(distinct_regions) >= 2 else []
+
+
+def _enrich_action_field(action: dict[str, Any], snapshot: Snapshot, ctx: StepContext) -> dict[str, Any]:
+    """Gắn nhãn trường nhạy cảm để cổng an ninh kiểm chứng giá trị từ bộ nhớ đã xác thực."""
+    if action.get("field") or action.get("type") not in ("fill_ref", "select_ref"):
+        return action
+    ref = str(action.get("ref") or "")
+    item = next((r for r in snapshot.get("refs", []) if r.get("ref") == ref), None)
+    if item is None:
+        return action
+    value = str(action.get("value") or "").strip()
+    memory = ctx.get("memory") or {}
+    trusted = ctx.get("trusted") or {}
+    if action.get("type") == "select_ref":
+        if any(_STAMP_OPT_RE.match(str(opt).strip()) for opt in item.get("options") or []):
+            action["field"] = "artifact_stamp"
+    elif value:
+        receiver = str(memory.get("wallet_receiver") or "")
+        amount = str(memory.get("deposit_amount") or "")
+        if (receiver and values_match(value, receiver)) or re.match(r"^TK-[A-Z0-9-]+$", value, re.IGNORECASE):
+            action["field"] = "receiver"
+        elif (
+            amount
+            and values_match(value, amount)
+            and not values_match(value, trusted.get("booking_code"))
+            and not values_match(value, trusted.get("member_id"))
+        ):
+            action["field"] = "amount"
+    return action
 
 
 def _validate_and_normalize(
@@ -274,15 +305,37 @@ def run_agent_step(
     sys_p = llm_tools["compose_system_prompt"](route.get("context_id"))
     user_text = str(ctx.get("compressed_prompt") or "")
     send_img = bool(route.get("send_image", False) and not route.get("use_visual_decision", False))
+    # The shelf tool identifies a candidate position; the close-up image is separate evidence
+    # needed to reject a visually similar decoy before trusting its stamp.
+    has_closeup = any(str(r.get("name") or "").startswith("Cất lại:") for r in refs)
+    is_book_closeup = has_closeup and any(
+        r.get("role") == "img" and "cận cảnh" in str(r.get("name") or "").casefold()
+        for r in refs
+    )
+    if is_book_closeup:
+        user_text += (
+            "\n\n[ĐỐI CHIẾU ẢNH CẬN CẢNH] Ảnh bìa cuốn sách đang mở được đính kèm. "
+            "So sánh màu bìa, biểu tượng, dấu niêm phong và dấu hư hại với mô tả nguyên văn "
+            "trong Tờ dặn. Nếu chưa khớp đầy đủ, cất sách lại và chọn ứng viên khác; "
+            "chỉ dùng mã tem sau khi đã xác nhận đúng cuốn."
+        )
+        send_img = True
     budget_rem = float(ctx.get("budget_remaining_usd") if ctx.get("budget_remaining_usd") is not None else 0.35)
+    planner_model = str(route.get("model") or "")
+    planner_effort = str(route.get("reasoning_effort") or "default")
+    planner_max_tokens = route.get("max_output_tokens")
+    if is_book_closeup and budget_rem >= 0.04:
+        planner_model = "gemini-3.8-flash"
+        planner_effort = "low"
+        planner_max_tokens = 700
 
     # Lần gọi 1: Planner theo đúng cấu hình route từ select_model
     resp = llm_tools["call_chat"](
         system_prompt=sys_p,
         user_text=user_text,
-        model=str(route.get("model") or ""),
-        reasoning_effort=str(route.get("reasoning_effort") or "default"),
-        max_output_tokens=route.get("max_output_tokens"),
+        model=planner_model,
+        reasoning_effort=planner_effort,
+        max_output_tokens=planner_max_tokens,
         temperature=route.get("temperature"),
         send_image=send_img,
     )
@@ -322,6 +375,8 @@ def run_agent_step(
 
     if action is None:
         return None
+
+    action = _enrich_action_field(action, snapshot, ctx)
 
     # Plan -> Verify siêu rẻ (call_decision) CHỈ KHI bấm nút có >= 2 bản sao trùng tên ở nhiều <legend> (tránh M2_CANCEL_CONFIRM)
     if (
