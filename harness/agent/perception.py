@@ -15,20 +15,26 @@ def observe_page(page: Any, seq: int) -> Snapshot:
     snap_id = f"s{seq}"
 
     wait_dom_settled(page, quiet_ms=150, timeout_ms=6000)
-    raw = collect_raw(page, snap_id)
+    try:
+        raw = collect_raw(page, snap_id)
+    except Exception:  # noqa: BLE001 — trang vừa chuyển hướng xong, chờ ổn định lại rồi đọc
+        wait_dom_settled(page, quiet_ms=200, timeout_ms=4000)
+        raw = collect_raw(page, snap_id)
     for _ in range(3):
         if not raw.get("busy") and int(raw.get("pending_fetch") or 0) == 0:
             break
-        wait_dom_settled(page, quiet_ms=150, timeout_ms=3000)
+        wait_dom_settled(page, quiet_ms=150, timeout_ms=2500)
         raw = collect_raw(page, snap_id)
 
     refs: list[RefItem] = []
     for it in raw.get("items") or []:
-        if float(it.get("opacity", 1.0)) < INVISIBLE_OPACITY:
+        raw_op = it.get("opacity")
+        op = float(1.0 if raw_op is None else raw_op)
+        if op < INVISIBLE_OPACITY:
             continue
         role = str(it.get("role") or "")
         name = str(it.get("accessible_name") or "")
-        region = str(it.get("region") or "Căn phòng")
+        region = str(it.get("region") or "")
         fp = str(it.get("fingerprint") or f"{role}|{name}|{region}")
         refs.append({
             "ref": str(it["ref"]),
@@ -46,7 +52,7 @@ def observe_page(page: Any, seq: int) -> Snapshot:
             "checked": it.get("checked"),
             "href": str(it.get("href") or ""),
             "src": str(it.get("src") or ""),
-            "opacity": float(it.get("opacity", 1.0)),
+            "opacity": op,
             "bbox": dict(it.get("bbox") or {"x": 0.0, "y": 0.0, "width": 0.0, "height": 0.0}),  # type: ignore[typeddict-item]
             "fingerprint": fp,
         })
